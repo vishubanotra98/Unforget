@@ -1,34 +1,73 @@
+import logging
 from dotenv import load_dotenv
-from fastapi import FastAPI
-from pydantic import BaseModel, HttpUrl
-from worker import process_link
+
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
+from schemas.model import SaveRequest
+from extractors.x import extract_x_data
+
+from core.exceptions import (
+    AppError,
+    EnrichmentError,
+    EnrichmentProviderError,
+    EnrichmentRateLimitError,
+    EnrichmentTimeoutError,
+    InvalidURLError,
+    PostNotFoundError,
+    UpstreamProviderError,
+    UpstreamRateLimitError,
+    UpstreamTimeoutError,
+)
 
 load_dotenv()
 
-app = FastAPI(title="Unforget")
+logger = logging.getLogger(__name__)
+
+app = FastAPI()
+
+ERROR_STATUS: dict[type[AppError], int] = {
+    InvalidURLError: 400,
+    PostNotFoundError: 404,
+    UpstreamRateLimitError: 429,
+    UpstreamTimeoutError: 504,
+    UpstreamProviderError: 502,
+}
+ERROR_STATUS.update(
+    {
+        EnrichmentRateLimitError: 429,
+        EnrichmentTimeoutError: 504,
+        EnrichmentProviderError: 502,
+    }
+)
 
 
-class SaveRequest(BaseModel):
-    url: HttpUrl
+@app.exception_handler(AppError)
+async def extractor_error_handler(
+    request: Request, exc: AppError
+) -> JSONResponse:
+    default_status = 502 if isinstance(exc, EnrichmentError) else 500
+    status_code = ERROR_STATUS.get(type(exc), default_status)
+
+    logger.warning(
+        "Extractor failed [%s] on %s: %s",
+        exc.code,
+        request.url.path,
+        exc.detail or exc.message,
+    )
+
+    return JSONResponse(
+        status_code=status_code,
+        content={"error": {"code": exc.code, "message": exc.message}},
+    )
 
 
 @app.get("/health")
-def health():
-    return {"status": "ok"}
+def health_check():
+    return {"status": 200, "message": "Healthy"}
 
 
-@app.post("/saves")
-def create_save(payload: SaveRequest):
-    task = process_link.delay(str(payload.url))
-    return {"task_id": task.id, "status": "queued"}
-
-
-@app.get("/saves/{task_id}")
-def get_save_status(task_id: str):
-    result = process_link.AsyncResult(task_id)
-    if result.failed():
-        return {"status": "FAILED", "error": str(result.result)}
-    return {
-        "status": result.status,
-        "result": result.result if result.ready() else None,
-    }
+@app.post("/save")
+async def save_post(payload: SaveRequest):
+    url = payload.url
+    resp = await extract_x_data(str(url))
+    return resp
