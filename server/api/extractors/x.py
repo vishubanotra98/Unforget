@@ -1,51 +1,78 @@
 import re
+from constants.api_constants import build_fx_url, FxUrlPayload
 import httpx
-from .base import ExtractedContent
-
-TWEET_RE = re.compile(
-    r"(?:https?://)?(?:www\.)?(?:x\.com|twitter\.com)/([^/]+)/status/(\d+)"
+from core.exceptions import (
+    InvalidURLError,
+    UpstreamTimeoutError,
+    UpstreamProviderError,
+    PostNotFoundError,
+    UpstreamRateLimitError,
 )
 
-HEADERS = {
-    "User-Agent": "UnforgetBookmarkBot/1.0 (+https://github.com/unforget)",
-    "Accept": "application/json",
-}
+from schemas.model import ExtractionResponse, EnrichedResponse
+from enricher import enricher_text
+
+TWEET_RE = re.compile(r"(?:x\.com|twitter\.com)/([^/]+)/status/(\d+)")
 
 
-async def extract_x(url: str) -> ExtractedContent:
+async def extract_x_data(url: str):
     match = TWEET_RE.search(url)
+
     if not match:
-        raise ValueError("Invalid X/Twitter URL")
+        raise InvalidURLError("Please provide a valid X/Twitter post URL.")
 
-    user, tweet_id = match.groups()
+    user_name, status_id = match.groups()
 
-    async with httpx.AsyncClient(timeout=10.0, headers=HEADERS) as client:
-        resp = await client.get(f"https://api.fxtwitter.com/{user}/status/{tweet_id}")
-        if resp.status_code == 200:
-            tweet = resp.json()["tweet"]
-            author = f"@{tweet['author']['screen_name']}"
-            parts = [tweet.get("text", "")]
-            if quote := tweet.get("quote"):
-                parts.append(
-                    f"Quoted (@{quote['author']['screen_name']}): {quote.get('text', '')}"
+    payload = FxUrlPayload(user_name=user_name, status_id=status_id)
+    fx_url = build_fx_url(payload)
+
+    headers = {"User-Agent": "UnforgetBot/0.1"}
+
+    async with httpx.AsyncClient(headers=headers, timeout=10.0) as client:
+        try:
+            response = await client.get(fx_url)
+            response.raise_for_status()
+            structured_res = response.json()
+
+            if structured_res["code"] == 200:
+                tweet_data = structured_res["tweet"]
+                extracted = ExtractionResponse(
+                    title=None,
+                    body=tweet_data["text"],
+                    author=tweet_data["author"]["screen_name"],
+                    platform="X/Twitter",
                 )
-            return ExtractedContent(
-                url=url,
-                platform="x",
-                title=f"Post by {author}",
-                author=author,
-                text="\n\n".join(filter(None, parts)),
-            )
 
-        # Fallback to vxtwitter if fxtwitter returns 403/429
-        vx = await client.get(f"https://api.vxtwitter.com/{user}/status/{tweet_id}")
-        vx.raise_for_status()
-        data = vx.json()
-        author = f"@{data.get('user_screen_name', user)}"
-        return ExtractedContent(
-            url=url,
-            platform="x",
-            title=f"Post by {author}",
-            author=author,
-            text=data.get("text", ""),
-        )
+                enriched_response = await enricher_text(extracted)
+                return enriched_response
+
+        except httpx.TimeoutException as exc:
+            raise UpstreamTimeoutError(
+                "X took too long to respond. Please try again.",
+                detail=f"FxTwitter timeout for {fx_url}",
+            ) from exc
+
+        except httpx.HTTPStatusError as exc:
+            status = exc.response.status_code
+            if status == 404:
+                raise PostNotFoundError(
+                    "This post was deleted, is private, or does not exist.",
+                    detail=f"FxTwitter 404 for {fx_url}",
+                ) from exc
+
+            if status == 429:
+                raise UpstreamRateLimitError(
+                    "We are temporarily rate-limited by X. Please try again shortly.",
+                    detail=f"FxTwitter 429 for {fx_url}",
+                ) from exc
+
+            raise UpstreamProviderError(
+                "Could not fetch this post right now. Please try again later.",
+                detail=f"FxTwitter returned HTTP {status} for {fx_url}",
+            ) from exc
+
+        except httpx.RequestError as exc:
+            raise UpstreamProviderError(
+                "Could not reach X right now. Please try again later.",
+                detail=f"Network error for {fx_url}: {exc}",
+            ) from exc
