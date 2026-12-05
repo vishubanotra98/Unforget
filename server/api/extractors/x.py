@@ -34,18 +34,6 @@ async def extract_x_data(url: str):
             response.raise_for_status()
             structured_res = response.json()
 
-            if structured_res["code"] == 200:
-                tweet_data = structured_res["tweet"]
-                extracted = ExtractionResponse(
-                    title=None,
-                    body=tweet_data["text"],
-                    author=tweet_data["author"]["screen_name"],
-                    platform="X/Twitter",
-                )
-
-                enriched_response = await enricher_text(extracted)
-                return enriched_response
-
         except httpx.TimeoutException as exc:
             raise UpstreamTimeoutError(
                 "X took too long to respond. Please try again.",
@@ -59,13 +47,11 @@ async def extract_x_data(url: str):
                     "This post was deleted, is private, or does not exist.",
                     detail=f"FxTwitter 404 for {fx_url}",
                 ) from exc
-
             if status == 429:
                 raise UpstreamRateLimitError(
                     "We are temporarily rate-limited by X. Please try again shortly.",
                     detail=f"FxTwitter 429 for {fx_url}",
                 ) from exc
-
             raise UpstreamProviderError(
                 "Could not fetch this post right now. Please try again later.",
                 detail=f"FxTwitter returned HTTP {status} for {fx_url}",
@@ -76,3 +62,33 @@ async def extract_x_data(url: str):
                 "Could not reach X right now. Please try again later.",
                 detail=f"Network error for {fx_url}: {exc}",
             ) from exc
+
+    if structured_res.get("code") != 200:
+        raise UpstreamProviderError(
+            "Could not fetch this post right now. Please try again later.",
+            detail=f"FxTwitter payload code {structured_res.get('code')} for {fx_url}",
+        )
+
+    tweet_data = structured_res["tweet"]
+    article = tweet_data.get("article")
+    is_article = bool(article and article.get("id"))
+
+    if is_article:
+        blocks = article.get("content", {}).get("blocks") or []
+        article_content = "\n".join(
+            block["text"] for block in blocks if block.get("text")
+        )
+    else:
+        article_content = ""
+
+    print("Article Content: ", article_content)
+
+    extracted = ExtractionResponse(
+        title=article.get("title") if is_article else None,
+        body=article_content if is_article else tweet_data.get("text", ""),
+        author=tweet_data["author"]["screen_name"],
+        platform="X/Twitter",
+    )
+
+    enriched_res = await enricher_text(extracted)
+    return enriched_res

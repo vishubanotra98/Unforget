@@ -1,4 +1,5 @@
 from pydantic import BaseModel, HttpUrl, ConfigDict
+from typing import Literal
 
 
 class SaveRequest(BaseModel):
@@ -12,10 +13,24 @@ class ExtractionResponse(BaseModel):
     author: str | None = None
 
 
+Category = Literal[
+    "Software Engineering",
+    "AI & ML",
+    "Design",
+    "Startups",
+    "Finance",
+    "Productivity",
+    "Science",
+    "Career",
+    "News",
+    "Culture",
+    "Other",
+]
+
+
 class EnrichedResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     enriched_title: str | None
-    tldr: str
-    category: str | None
     summary: str
+    category: Category
