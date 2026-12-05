@@ -61,7 +61,7 @@ MODELS = [
     (
         "qwen/qwen3.8-27b",
         {"reasoning_effort": "none", "max_completion_tokens": 700},
-        False,  # json_object avoids Qwen's ~500-char json_schema cutoff
+        False,
     ),
     (
         "openai/gpt-oss-20b",
@@ -70,7 +70,7 @@ MODELS = [
             "reasoning_format": "hidden",
             "max_completion_tokens": 1200,
         },
-        True,  # strict json_schema
+        True,
     ),
     (
         "openai/gpt-oss-120b",
