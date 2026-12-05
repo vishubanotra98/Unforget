@@ -5,6 +5,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from schemas.model import SaveRequest
 from extractors.x import extract_x_data
+from utils.router import extract_url
 
 from core.exceptions import (
     AppError,
@@ -42,9 +43,7 @@ ERROR_STATUS.update(
 
 
 @app.exception_handler(AppError)
-async def extractor_error_handler(
-    request: Request, exc: AppError
-) -> JSONResponse:
+async def extractor_error_handler(request: Request, exc: AppError) -> JSONResponse:
     default_status = 502 if isinstance(exc, EnrichmentError) else 500
     status_code = ERROR_STATUS.get(type(exc), default_status)
 
@@ -69,5 +68,5 @@ def health_check():
 @app.post("/save")
 async def save_post(payload: SaveRequest):
     url = payload.url
-    resp = await extract_x_data(str(url))
+    resp = await extract_url(str(url))
     return resp
