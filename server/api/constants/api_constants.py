@@ -1,4 +1,8 @@
+import os
 from pydantic import BaseModel, Field, field_validator
+from dotenv import load_dotenv
+
+load_dotenv()
 
 
 class FxUrlPayload(BaseModel):
@@ -19,3 +23,6 @@ def build_fx_url(payload: FxUrlPayload) -> str:
         f"https://api.fxtwitter.com/{payload.user_name}"
         f"/status/{payload.status_id}?about_account=1"
     )
+
+
+FETCH_LAYER_TOKEN = os.getenv("FETCH_LAYER_API_KEY")
