@@ -81,8 +81,6 @@ async def extract_x_data(url: str):
     else:
         article_content = ""
 
-    print("Article Content: ", article_content)
-
     extracted = ExtractionResponse(
         title=article.get("title") if is_article else None,
         body=article_content if is_article else tweet_data.get("text", ""),
